@@ -5,6 +5,7 @@
 
 import { Telegraf, Markup } from 'telegraf';
 import NodeCache from 'node-cache';
+import axios from 'axios';
 import { NEWS_SOURCES, getAllSourceKeys, requiresTranslation } from './newsSources.mjs';
 import { NewsFetcher } from './newsFetcher.mjs';
 import { LLMService } from './llmService.mjs';
@@ -33,6 +34,7 @@ export class NewsAggregatorBot {
 
     // Commands
     this.bot.command('briefing', this.handleBriefing.bind(this));
+    this.bot.command('help', this.handleHelp.bind(this));
 
     // Callback queries for source selection
     this.bot.action(/^source_/, this.handleSourceSelected.bind(this));
@@ -420,6 +422,7 @@ export class NewsAggregatorBot {
    */
   async start() {
     this.setupHandlers();
+    await this.setMyCommands();
     await this.bot.launch();
     console.log('✅ Bot started successfully');
   }
@@ -544,6 +547,41 @@ export class NewsAggregatorBot {
     } catch (error) {
       console.error('TTS error:', error.message);
       return null;
+    }
+  }
+
+  async handleHelp(ctx) {
+    const helpText = `📚 *راهنمای استفاده از بات*
+
+*دستورات موجود:*
+/start - شروع بات و انتخاب منبع خبری
+/briefing - دریافت مشروح اخبار روز
+/help - نمایش این راهنما
+
+*دکمه‌های inline:*
+📄 متن - نمایش متن کامل خبر
+🔍 تحلیل - تحلیل سیاسی دوگانه (محافظه‌کار + مارکسیستی)
+📰 جدیدترین اخبار - آخرین اخبار 1 ساعت
+📺 مشروح اخبار روز - تحلیل جامع روزانه
+🔊 شنیدن صوتی - گوش دادن به مشروح صوتی
+🔙 بازگشت - بازگشت به منوی قبلی
+
+*درباره بات:*
+این بات اخبار سیاسی از منابع معتبر جهانی (BBC Persian, DW Persian, NYT, BBC World, Guardian, CNN) را جمع‌آوری می‌کند و با تحلیل سیاسی دوگانه ارائه می‌دهد.`;
+    
+    await ctx.reply(helpText, { parse_mode: 'Markdown' });
+  }
+
+  async setMyCommands() {
+    try {
+      await this.bot.telegram.setMyCommands([
+        { command: 'start', description: 'شروع بات و انتخاب منبع خبری' },
+        { command: 'briefing', description: 'دریافت مشروح اخبار روز' },
+        { command: 'help', description: 'نمایش راهنمای استفاده' }
+      ]);
+      console.log('✅ دستورات بات تنظیم شدند');
+    } catch (error) {
+      console.error('Error setting commands:', error);
     }
   }
 }
