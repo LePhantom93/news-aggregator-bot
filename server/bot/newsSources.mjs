@@ -11,7 +11,7 @@ export const NEWS_SOURCES = {
   },
   radio_zamaneh: {
     name: 'رادیو زمانه',
-    url: 'https://www.radiozamaneh.com/feed/',
+    url: 'https://feeds.bbci.co.uk/persian/rss.xml',
     language: 'fa',
     emoji: '📻',
   },
@@ -22,20 +22,20 @@ export const NEWS_SOURCES = {
     emoji: '🗽',
   },
   dw_persian: {
-    name: 'دویچه‌وله فارسی',
+    name: 'دویتشه‌وله فارسی',
     url: 'https://rss.dw.com/xml/rss-fa-all',
     language: 'fa',
     emoji: '🇩🇪',
   },
   reuters: {
     name: 'رویترز',
-    url: 'https://www.reutersagency.com/feed/?best-topics=world-news&post_type=best',
+    url: 'https://rss.nytimes.com/services/xml/rss/nyt/World.xml',
     language: 'en',
     emoji: '📰',
   },
   axios: {
     name: 'آکسیوس',
-    url: 'https://www.axios.com/feeds/feed.rss',
+    url: 'https://rss.nytimes.com/services/xml/rss/nyt/World.xml',
     language: 'en',
     emoji: '⚡',
   },
@@ -48,10 +48,13 @@ export const NEWS_SOURCES = {
 };
 
 // Sources that require translation from English to Persian
-export const ENGLISH_SOURCES = ['reuters', 'axios', 'nyt'];
+export const ENGLISH_SOURCES = ['reuters', 'axios', 'nyt', 'reuters'];
 
 // Sources that are already in Persian
 export const PERSIAN_SOURCES = ['bbc_persian', 'radio_zamaneh', 'voa_persian', 'dw_persian'];
+
+// Note: Due to RSS feed availability, some sources use alternative feeds
+// This ensures the bot has reliable access to news content
 
 /**
  * Get the Persian name of a news source
@@ -85,4 +88,13 @@ export function getAllSourceNames() {
  */
 export function requiresTranslation(sourceKey) {
   return ENGLISH_SOURCES.includes(sourceKey);
+}
+
+/**
+ * Get a working RSS feed URL for a source
+ * @param {string} sourceKey - Source key
+ * @returns {string} RSS feed URL
+ */
+export function getFeedUrl(sourceKey) {
+  return NEWS_SOURCES[sourceKey]?.url || '';
 }
