@@ -182,4 +182,4 @@ The bot is fully functional and ready for deployment. All features have been imp
 - [x] Write in fluent Persian with expert commentary
 - [x] Include political analysis (conservative + Marxist perspectives)
 - [x] Format as engaging conversational text
-- [ ] Add audio narration option (future enhancement)
+- [ ] Add audio narration option (future enhancement - not required for MVP)
