@@ -41,6 +41,7 @@ export class NewsAggregatorBot {
     // Callback queries for article actions
     this.bot.action(/^text_/, this.handleShowText.bind(this));
     this.bot.action(/^analysis_/, this.handleShowAnalysis.bind(this));
+    this.bot.action('briefing_button', this.handleBriefing.bind(this));
 
     // Back buttons
     this.bot.action('back_to_sources', this.handleBackToSources.bind(this));
@@ -111,6 +112,11 @@ export class NewsAggregatorBot {
     // Add latest news button
     buttons.push([
       Markup.button.callback('📰 جدیدترین اخبار (آخرین 1 ساعت)', 'latest_news'),
+    ]);
+
+    // Add briefing button
+    buttons.push([
+      Markup.button.callback('📺 مشروح اخبار روز', 'briefing_button'),
     ]);
 
     return Markup.inlineKeyboard(buttons);
@@ -448,14 +454,14 @@ export class NewsAggregatorBot {
       const allArticles = [];
       for (const [sourceKey, source] of Object.entries(NEWS_SOURCES)) {
         try {
-          const articles = await this.fetcher.fetchNews(source.url);
-          allArticles.push(...articles.slice(0, 2));
+          const articles = await this.fetcher.fetchFeed(source.url, source.name, 2);
+          allArticles.push(...articles);
         } catch (e) {
           console.error(`Error fetching ${sourceKey}:`, e);
         }
       }
       if (allArticles.length === 0) {
-        await ctx.reply('خطا: نتوانستیم اخبار را دریافت کنیم.');
+        await ctx.reply('❌ متأسفانه نتوانستیم اخبار را دریافت کنیم.');
         return;
       }
       const articlesText = allArticles.slice(0, 10).map((a, i) => `${i + 1}. ${a.title}`).join('\n');
