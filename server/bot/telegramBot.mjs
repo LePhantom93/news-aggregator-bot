@@ -31,6 +31,9 @@ export class NewsAggregatorBot {
     // Start command
     this.bot.start(this.handleStart.bind(this));
 
+    // Commands
+    this.bot.command('briefing', this.handleBriefing.bind(this));
+
     // Callback queries for source selection
     this.bot.action(/^source_/, this.handleSourceSelected.bind(this));
     this.bot.action('latest_news', this.handleLatestNews.bind(this));
@@ -436,6 +439,41 @@ export class NewsAggregatorBot {
       });
     } catch (error) {
       console.error(`Error sending message to user ${userId}:`, error);
+    }
+  }
+
+  async handleBriefing(ctx) {
+    await ctx.reply('📺 در حال تهیه مشروح اخبار روز...');
+    try {
+      const allArticles = [];
+      for (const [sourceKey, source] of Object.entries(NEWS_SOURCES)) {
+        try {
+          const articles = await this.fetcher.fetchNews(source.url);
+          allArticles.push(...articles.slice(0, 2));
+        } catch (e) {
+          console.error(`Error fetching ${sourceKey}:`, e);
+        }
+      }
+      if (allArticles.length === 0) {
+        await ctx.reply('خطا: نتوانستیم اخبار را دریافت کنیم.');
+        return;
+      }
+      const articlesText = allArticles.slice(0, 10).map((a, i) => `${i + 1}. ${a.title}`).join('\n');
+      const briefing = await this.llm.invokeLLM({
+        messages: [
+          { role: 'system', content: 'تو تحلیلگر خبری متخصص هستی. اخبار را با تحلیل عمیق و زبان روان فارسی تشریح کن.' },
+          { role: 'user', content: `مشروح اخبار روز:\n${articlesText}` }
+        ]
+      });
+      const text = briefing.choices[0].message.content;
+      if (text.length > 4000) {
+        await ctx.reply(`📺 مشروح اخبار روز\n\n${text.substring(0, 4000)}`);
+        await ctx.reply(text.substring(4000));
+      } else {
+        await ctx.reply(`📺 مشروح اخبار روز\n\n${text}`);
+      }
+    } catch (error) {
+      await ctx.reply(`خطا: ${error.message}`);
     }
   }
 }
