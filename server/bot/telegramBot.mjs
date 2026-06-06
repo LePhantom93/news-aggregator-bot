@@ -1,5 +1,6 @@
 /**
- * Enhanced Telegram Bot with new features
+ * Main Telegram bot implementation
+ * Handles all user interactions, news fetching, and message sending
  */
 
 import { Telegraf, Markup } from 'telegraf';
@@ -17,37 +18,44 @@ export class NewsAggregatorBot {
     this.bot = new Telegraf(botToken);
     this.fetcher = new NewsFetcher();
     this.llm = new LLMService();
-    this.cache = new NodeCache({ stdTTL: 3600 });
-    this.userSelections = new Map();
-    this.currentArticles = new Map();
+
+    // Cache for storing articles and user selections
+    this.cache = new NodeCache({ stdTTL: 3600 }); // 1 hour TTL
+    this.userSelections = new Map(); // user_id -> selected_source
   }
 
+  /**
+   * Initialize bot handlers
+   */
   setupHandlers() {
-    // Commands
+    // Start command
     this.bot.start(this.handleStart.bind(this));
-    this.bot.command('search', this.handleSearch.bind(this));
-    this.bot.command('favorites', this.handleFavorites.bind(this));
-    this.bot.command('briefing', this.handleBriefing.bind(this));
-    this.bot.command('help', this.handleHelp.bind(this));
 
-    // Callback queries
+    // Callback queries for source selection
     this.bot.action(/^source_/, this.handleSourceSelected.bind(this));
     this.bot.action('latest_news', this.handleLatestNews.bind(this));
+
+    // Callback queries for article actions
     this.bot.action(/^text_/, this.handleShowText.bind(this));
     this.bot.action(/^analysis_/, this.handleShowAnalysis.bind(this));
-    this.bot.action(/^favorite_/, this.handleToggleFavorite.bind(this));
+
+    // Back buttons
     this.bot.action('back_to_sources', this.handleBackToSources.bind(this));
     this.bot.action('back_to_articles', this.handleBackToArticles.bind(this));
 
     // Error handling
     this.bot.catch((err, ctx) => {
       console.error('Bot error:', err);
-      ctx.reply('❌ متأسفانه خطایی رخ داد.').catch(console.error);
+      ctx.reply('❌ متأسفانه خطایی رخ داد. لطفاً بعداً دوباره تلاش کنید.').catch(console.error);
     });
   }
 
+  /**
+   * Handle /start command
+   */
   async handleStart(ctx) {
     const userId = ctx.from.id;
+
     const welcomeText = `🌍 *خوش آمدید به بات اخبار سیاسی*
 
 تقدیم به امیر آقا خان تأملی
@@ -57,121 +65,226 @@ export class NewsAggregatorBot {
 لطفاً یک منبع خبری را انتخاب کنید:`;
 
     const keyboard = this.createSourceKeyboard();
+
     await ctx.reply(welcomeText, {
       parse_mode: 'Markdown',
       ...keyboard,
     });
   }
 
+  /**
+   * Create keyboard with source selection buttons
+   */
   createSourceKeyboard() {
-    const buttons = getAllSourceKeys().map((sourceKey) => [
-      Markup.button.callback(
-        `${NEWS_SOURCES[sourceKey].emoji} ${NEWS_SOURCES[sourceKey].name}`,
-        `source_${sourceKey}`
-      ),
-    ]);
+    const sources = getAllSourceKeys();
+    const buttons = [];
 
-    buttons.push([Markup.button.callback('🆕 جدیدترین اخبار', 'latest_news')]);
-    buttons.push([Markup.button.callback('📺 مشروح اخبار', 'briefing_cmd')]);
-    buttons.push([Markup.button.callback('⭐ مورد علاقه‌ها', 'favorites_cmd')]);
+    for (let i = 0; i < sources.length; i += 2) {
+      const row = [];
+
+      const sourceKey = sources[i];
+      const source = NEWS_SOURCES[sourceKey];
+      row.push(
+        Markup.button.callback(
+          `${source.emoji} ${source.name}`,
+          `source_${sourceKey}`
+        )
+      );
+
+      if (i + 1 < sources.length) {
+        const sourceKey2 = sources[i + 1];
+        const source2 = NEWS_SOURCES[sourceKey2];
+        row.push(
+          Markup.button.callback(
+            `${source2.emoji} ${source2.name}`,
+            `source_${sourceKey2}`
+          )
+        );
+      }
+
+      buttons.push(row);
+    }
+
+    // Add latest news button
+    buttons.push([
+      Markup.button.callback('📰 جدیدترین اخبار (آخرین 1 ساعت)', 'latest_news'),
+    ]);
 
     return Markup.inlineKeyboard(buttons);
   }
 
+  /**
+   * Handle source selection
+   */
   async handleSourceSelected(ctx) {
-    const sourceKey = ctx.match[0].replace('source_', '');
     const userId = ctx.from.id;
+    const sourceKey = ctx.match.input.replace('source_', '');
 
+    if (!NEWS_SOURCES[sourceKey]) {
+      await ctx.answerCbQuery('❌ منبع نامعتبر');
+      return;
+    }
+
+    // Store user selection
     this.userSelections.set(userId, sourceKey);
 
+    const source = NEWS_SOURCES[sourceKey];
+    const sourceName = source.name;
+
+    await ctx.answerCbQuery(`⏳ در حال دریافت اخبار از ${sourceName}...`);
+
     try {
-      await ctx.editMessageText('⏳ در حال دریافت اخبار...');
+      // Fetch articles
+      const articles = await this.fetcher.fetchFeed(source.url, sourceName, 10);
 
-      const articles = await this.fetcher.fetchArticles(sourceKey, 10);
-      this.currentArticles.set(userId, articles);
+      if (articles.length === 0) {
+        await ctx.editMessageText(
+          `❌ متأسفانه نتوانستیم اخبار از ${sourceName} را دریافت کنیم.\n\nلطفاً بعداً دوباره تلاش کنید.`
+        );
+        return;
+      }
 
-      let messageText = `📰 *${NEWS_SOURCES[sourceKey].name}*\n\n`;
+      // Store articles in cache
+      this.cache.set(`articles_${userId}`, articles);
 
-      articles.forEach((article, index) => {
-        messageText += `${index + 1}. *${article.title}*\n\n`;
-      });
-
-      const buttons = articles.map((article, index) => [
-        Markup.button.callback(`📖 متن`, `text_${index}`),
-        Markup.button.callback(`🔍 تحلیل`, `analysis_${index}`),
-        Markup.button.callback(`⭐`, `favorite_${index}`),
-      ]);
-
-      buttons.push([Markup.button.callback('🔙 بازگشت', 'back_to_sources')]);
-
-      const keyboard = Markup.inlineKeyboard(buttons);
-
-      await ctx.editMessageText(messageText, {
-        parse_mode: 'Markdown',
-        ...keyboard,
-      });
+      // Display articles
+      await this.displayArticles(ctx, userId, articles, sourceName);
     } catch (error) {
       console.error('Error fetching articles:', error);
-      await ctx.editMessageText(`❌ خطا: ${error.message}`);
+      await ctx.editMessageText(
+        `❌ خطا در دریافت اخبار: ${error.message}`
+      );
     }
   }
 
+  /**
+   * Display articles with action buttons
+   */
+  async displayArticles(ctx, userId, articles, sourceName) {
+    let messageText = `📰 *اخبار از ${sourceName}*\n\n`;
+    messageText += '═'.repeat(40) + '\n\n';
+
+    // Display first 10 articles
+    for (let i = 0; i < Math.min(10, articles.length); i++) {
+      let title = articles[i].title;
+
+      // Translate if needed
+      if (requiresTranslation(this.userSelections.get(userId))) {
+        const translated = await this.llm.translateToPersian(articles[i].title);
+        if (translated) {
+          title = translated;
+          articles[i].translatedTitle = translated;
+        }
+      }
+
+      messageText += `${i + 1}. ${title}\n\n`;
+    }
+
+    // Create buttons for all articles
+    const buttons = [];
+    for (let i = 0; i < Math.min(10, articles.length); i++) {
+      buttons.push([
+        Markup.button.callback(`📄 متن ${i + 1}`, `text_${userId}_${i}`),
+        Markup.button.callback(`🔍 تحلیل ${i + 1}`, `analysis_${userId}_${i}`),
+      ]);
+    }
+
+    // Add back button
+    buttons.push([Markup.button.callback('🔙 بازگشت', 'back_to_sources')]);
+
+    const keyboard = Markup.inlineKeyboard(buttons);
+
+    await ctx.editMessageText(messageText, {
+      parse_mode: 'Markdown',
+      ...keyboard,
+    });
+  }
+
+  /**
+   * Handle showing article text
+   */
   async handleShowText(ctx) {
     const userId = ctx.from.id;
-    const index = parseInt(ctx.match[0].replace('text_', ''));
-    const articles = this.currentArticles.get(userId);
+    const parts = ctx.match.input.split('_');
+    const articleIdx = parseInt(parts[2]);
 
-    if (!articles || !articles[index]) {
-      await ctx.answerCbQuery('❌ مقاله پیدا نشد');
+    const articles = this.cache.get(`articles_${userId}`);
+    if (!articles || articleIdx >= articles.length) {
+      await ctx.answerCbQuery('❌ خبری یافت نشد');
       return;
     }
 
-    const article = articles[index];
+    const article = articles[articleIdx];
+    let text = article.description;
 
-    try {
-      let text = article.content || article.description || 'متن دردسترس نیست';
-
-      if (requiresTranslation(this.userSelections.get(userId))) {
-        text = await this.llm.translateToFarsi(text);
+    // Translate if needed
+    if (article.translatedText) {
+      text = article.translatedText;
+    } else if (requiresTranslation(this.userSelections.get(userId))) {
+      await ctx.answerCbQuery('⏳ در حال ترجمه...');
+      const translated = await this.llm.translateToPersian(article.description);
+      if (translated) {
+        text = translated;
+        article.translatedText = translated;
       }
-
-      let messageText = `📰 *${article.title}*\n\n${text}\n\n🔗 [منبع اصلی](${article.link})`;
-
-      if (messageText.length > 3500) {
-        messageText = messageText.substring(0, 3500) + '\n\n... (متن کامل بسیار طولانی است)';
-      }
-
-      const keyboard = Markup.inlineKeyboard([
-        [Markup.button.callback('🔙 بازگشت', 'back_to_articles')],
-      ]);
-
-      await ctx.editMessageText(messageText, {
-        parse_mode: 'Markdown',
-        ...keyboard,
-      });
-    } catch (error) {
-      console.error('Error showing text:', error);
-      await ctx.editMessageText(`❌ خطا: ${error.message}`);
     }
+
+    // Truncate if too long
+    if (text.length > 3500) {
+      text = text.substring(0, 3500) + '\n\n... (متن کامل در وبسایت منبع)';
+    }
+
+    const messageText = `📰 *${article.title}*\n\n${text}\n\n🔗 [منبع اصلی](${article.link})`;
+
+    const keyboard = Markup.inlineKeyboard([
+      [Markup.button.callback('🔙 بازگشت', 'back_to_articles')],
+    ]);
+
+    await ctx.editMessageText(messageText, {
+      parse_mode: 'Markdown',
+      ...keyboard,
+    });
   }
 
+  /**
+   * Handle showing analysis
+   */
   async handleShowAnalysis(ctx) {
     const userId = ctx.from.id;
-    const index = parseInt(ctx.match[0].replace('analysis_', ''));
-    const articles = this.currentArticles.get(userId);
+    const parts = ctx.match.input.split('_');
+    const articleIdx = parseInt(parts[2]);
 
-    if (!articles || !articles[index]) {
-      await ctx.answerCbQuery('❌ مقاله پیدا نشد');
+    const articles = this.cache.get(`articles_${userId}`);
+    if (!articles || articleIdx >= articles.length) {
+      await ctx.answerCbQuery('❌ خبری یافت نشد');
       return;
     }
 
-    const article = articles[index];
+    const article = articles[articleIdx];
+
+    await ctx.answerCbQuery('⏳ در حال تحلیل خبر...');
 
     try {
-      await ctx.editMessageText('⏳ در حال تحلیل...');
+      // Get article text
+      let text = article.description;
+      if (article.translatedText) {
+        text = article.translatedText;
+      } else if (requiresTranslation(this.userSelections.get(userId))) {
+        const translated = await this.llm.translateToPersian(article.description);
+        if (translated) {
+          text = translated;
+        }
+      }
 
-      const analysis = await this.llm.generatePoliticalAnalysis(article);
+      // Generate analysis
+      const analysis = await this.llm.analyzeNewsDualPerspective(article.title, text);
 
+      if (!analysis) {
+        await ctx.editMessageText('❌ متأسفانه نتوانستیم تحلیل را تهیه کنیم.');
+        return;
+      }
+
+      // Send analysis in two separate messages to avoid length limits
       let conservativeText = `🔍 *تحلیل سیاسی: ${article.title}*\n\n`;
       conservativeText += '═'.repeat(40) + '\n\n';
       conservativeText += '🔴 *دیدگاه محافظه‌کار (راست)*\n\n';
@@ -181,11 +294,13 @@ export class NewsAggregatorBot {
         [Markup.button.callback('🔙 بازگشت', 'back_to_articles')],
       ]);
 
+      // Edit original message with conservative perspective
       await ctx.editMessageText(conservativeText, {
         parse_mode: 'Markdown',
         ...keyboard,
       });
 
+      // Send marxist perspective as a new message
       let marxistText = '🔴 *دیدگاه مارکسیستی (چپ)*\n\n';
       marxistText += analysis.marxist.substring(0, 3500);
 
@@ -195,47 +310,53 @@ export class NewsAggregatorBot {
       });
     } catch (error) {
       console.error('Error generating analysis:', error);
-      await ctx.editMessageText(`❌ خطا: ${error.message}`);
+      await ctx.editMessageText(`❌ خطا در تحلیل: ${error.message}`);
     }
   }
 
-  async handleToggleFavorite(ctx) {
-    const index = parseInt(ctx.match[0].replace('favorite_', ''));
-    const userId = ctx.from.id;
-    const articles = this.currentArticles.get(userId);
-
-    if (!articles || !articles[index]) {
-      await ctx.answerCbQuery('❌ مقاله پیدا نشد');
-      return;
-    }
-
-    const article = articles[index];
-    this.cache.set(`favorite_${userId}_${article.link}`, true);
-    await ctx.answerCbQuery('⭐ به مورد علاقه‌ها اضافه شد');
-  }
-
+  /**
+   * Handle latest news
+   */
   async handleLatestNews(ctx) {
+    await ctx.answerCbQuery('⏳ در حال دریافت جدیدترین اخبار...');
+
     try {
-      await ctx.editMessageText('⏳ در حال دریافت جدیدترین اخبار...');
-
-      const sources = getAllSourceKeys();
-      let allArticles = [];
-
-      for (const source of sources) {
-        const articles = await this.fetcher.fetchArticles(source, 2);
-        allArticles = allArticles.concat(articles);
+      // Build feeds dictionary
+      const feeds = {};
+      for (const [key, source] of Object.entries(NEWS_SOURCES)) {
+        feeds[source.name] = source.url;
       }
 
-      const uniqueArticles = Array.from(
-        new Map(allArticles.map((item) => [item.title, item])).values()
-      ).slice(0, 10);
+      // Get latest news
+      const articles = await this.fetcher.getLatestNews(feeds, 1, 3);
 
-      let messageText = `🆕 *جدیدترین اخبار (آخرین 1 ساعت)*\n\n`;
+      if (articles.length === 0) {
+        await ctx.editMessageText('❌ هیچ خبری در آخرین ساعت یافت نشد.');
+        return;
+      }
 
-      uniqueArticles.forEach((article, index) => {
-        messageText += `${index + 1}. *${article.title}*\n`;
-        messageText += `   📍 ${article.source}\n\n`;
-      });
+      // Store in cache
+      const userId = ctx.from.id;
+      this.cache.set(`articles_${userId}`, articles);
+
+      let messageText = '📰 *جدیدترین اخبار (آخرین 1 ساعت)*\n\n';
+      messageText += '═'.repeat(40) + '\n\n';
+
+      for (let i = 0; i < Math.min(10, articles.length); i++) {
+        let title = articles[i].title;
+
+        // Translate if needed
+        if (requiresTranslation(this.userSelections.get(userId))) {
+          const translated = await this.llm.translateToPersian(articles[i].title);
+          if (translated) {
+            title = translated;
+            articles[i].translatedTitle = translated;
+          }
+        }
+
+        messageText += `${i + 1}. ${title}\n`;
+        messageText += `   📍 ${articles[i].source}\n\n`;
+      }
 
       const keyboard = Markup.inlineKeyboard([
         [Markup.button.callback('🔙 بازگشت', 'back_to_sources')],
@@ -251,151 +372,9 @@ export class NewsAggregatorBot {
     }
   }
 
-  async handleSearch(ctx) {
-    const userId = ctx.from.id;
-    const query = ctx.message.text.replace('/search ', '').trim();
-
-    if (!query) {
-      await ctx.reply('لطفاً کلمات کلیدی جستجو را وارد کنید:\n\n/search ایران');
-      return;
-    }
-
-    try {
-      await ctx.reply('🔍 در حال جستجو...');
-
-      const sources = getAllSourceKeys();
-      let allArticles = [];
-
-      for (const source of sources) {
-        const articles = await this.fetcher.fetchArticles(source, 5);
-        allArticles = allArticles.concat(articles);
-      }
-
-      const keywords = query.toLowerCase().split(' ');
-      const filtered = allArticles.filter((article) => {
-        const titleLower = article.title.toLowerCase();
-        return keywords.some((keyword) => titleLower.includes(keyword));
-      });
-
-      if (filtered.length === 0) {
-        await ctx.reply(`❌ نتیجه‌ای برای "*${query}*" پیدا نشد.`, {
-          parse_mode: 'Markdown',
-        });
-        return;
-      }
-
-      let text = `🔍 *نتایج جستجو برای: "${query}"* (${filtered.length})\n\n`;
-
-      filtered.slice(0, 10).forEach((article, index) => {
-        text += `${index + 1}. *${article.title}*\n`;
-        text += `   📍 ${article.source}\n\n`;
-      });
-
-      const keyboard = Markup.inlineKeyboard([
-        [Markup.button.callback('🔙 بازگشت', 'back_to_sources')],
-      ]);
-
-      await ctx.reply(text, {
-        parse_mode: 'Markdown',
-        ...keyboard,
-      });
-    } catch (error) {
-      console.error('Error searching:', error);
-      await ctx.reply(`❌ خطا در جستجو: ${error.message}`);
-    }
-  }
-
-  async handleFavorites(ctx) {
-    const userId = ctx.from.id;
-    const favoriteKeys = Array.from(this.cache.keys()).filter(
-      (key) => key.startsWith(`favorite_${userId}`)
-    );
-
-    if (favoriteKeys.length === 0) {
-      await ctx.reply('❌ هنوز هیچ مقاله‌ای را ذخیره نکرده‌اید.');
-      return;
-    }
-
-    let text = `⭐ *مقالات ذخیره‌شده شما* (${favoriteKeys.length})\n\n`;
-    favoriteKeys.slice(0, 10).forEach((key, index) => {
-      text += `${index + 1}. ${key.replace(`favorite_${userId}_`, '')}\n`;
-    });
-
-    const keyboard = Markup.inlineKeyboard([
-      [Markup.button.callback('🔙 بازگشت', 'back_to_sources')],
-    ]);
-
-    await ctx.reply(text, {
-      parse_mode: 'Markdown',
-      ...keyboard,
-    });
-  }
-
-  async handleBriefing(ctx) {
-    try {
-      await ctx.reply('📺 در حال تهیهٔ مشروح اخبار...');
-
-      const sources = getAllSourceKeys();
-      let allArticles = [];
-
-      for (const source of sources) {
-        const articles = await this.fetcher.fetchArticles(source, 3);
-        allArticles = allArticles.concat(articles);
-      }
-
-      const uniqueArticles = Array.from(
-        new Map(allArticles.map((item) => [item.title, item])).values()
-      ).slice(0, 15);
-
-      const briefingPrompt = `بر اساس این اخبار مهم روز، یک مشروح و تحلیل جامع بنویس:
-
-${uniqueArticles.map((a, i) => `${i + 1}. ${a.title}`).join('\n')}
-
-متن باید:
-- 3-4 پاراگراف باشد
-- به زبان تخصصی و روان فارسی نوشته شود
-- شامل تحلیل تأثیر بر جهان و ایران باشد`;
-
-      const briefing = await this.llm.generateText(briefingPrompt);
-
-      let text = `📺 *مشروح اخبار روز*\n\n${briefing}`;
-
-      if (text.length > 3500) {
-        text = text.substring(0, 3500) + '\n\n... (متن کامل بسیار طولانی است)';
-      }
-
-      const keyboard = Markup.inlineKeyboard([
-        [Markup.button.callback('🔙 بازگشت', 'back_to_sources')],
-      ]);
-
-      await ctx.reply(text, {
-        parse_mode: 'Markdown',
-        ...keyboard,
-      });
-    } catch (error) {
-      console.error('Error generating briefing:', error);
-      await ctx.reply(`❌ خطا: ${error.message}`);
-    }
-  }
-
-  async handleHelp(ctx) {
-    const helpText = `📚 *راهنمای بات*
-
-دستورات موجود:
-/start - شروع بات
-/search - جستجو در اخبار
-/favorites - مقالات ذخیره‌شده
-/briefing - مشروح اخبار روز
-/help - این راهنما
-
-دکمه‌ها:
-📖 متن - نمایش متن کامل خبر
-🔍 تحلیل - تحلیل سیاسی
-⭐ - ذخیره کردن خبر`;
-
-    await ctx.reply(helpText, { parse_mode: 'Markdown' });
-  }
-
+  /**
+   * Handle back to sources
+   */
   async handleBackToSources(ctx) {
     const welcomeText = `🔙 *بازگشت به انتخاب منبع*
 
@@ -409,53 +388,54 @@ ${uniqueArticles.map((a, i) => `${i + 1}. ${a.title}`).join('\n')}
     });
   }
 
+  /**
+   * Handle back to articles
+   */
   async handleBackToArticles(ctx) {
     const userId = ctx.from.id;
+    const articles = this.cache.get(`articles_${userId}`);
     const sourceKey = this.userSelections.get(userId);
 
-    if (!sourceKey) {
-      await this.handleBackToSources(ctx);
+    if (!articles || !sourceKey) {
+      await ctx.answerCbQuery('❌ لیست اخبار یافت نشد');
       return;
     }
 
-    const articles = this.currentArticles.get(userId);
-
-    if (!articles) {
-      await this.handleBackToSources(ctx);
-      return;
-    }
-
-    let messageText = `📰 *${NEWS_SOURCES[sourceKey].name}*\n\n`;
-
-    articles.forEach((article, index) => {
-      messageText += `${index + 1}. *${article.title}*\n\n`;
-    });
-
-    const buttons = articles.map((article, index) => [
-      Markup.button.callback(`📖 متن`, `text_${index}`),
-      Markup.button.callback(`🔍 تحلیل`, `analysis_${index}`),
-      Markup.button.callback(`⭐`, `favorite_${index}`),
-    ]);
-
-    buttons.push([Markup.button.callback('🔙 بازگشت', 'back_to_sources')]);
-
-    const keyboard = Markup.inlineKeyboard(buttons);
-
-    await ctx.editMessageText(messageText, {
-      parse_mode: 'Markdown',
-      ...keyboard,
-    });
+    const sourceName = NEWS_SOURCES[sourceKey].name;
+    await this.displayArticles(ctx, userId, articles, sourceName);
   }
 
+  /**
+   * Start the bot
+   */
   async start() {
     this.setupHandlers();
     await this.bot.launch();
-    console.log('🤖 Bot is running...');
+    console.log('✅ Bot started successfully');
   }
 
+  /**
+   * Stop the bot
+   */
   async stop() {
     await this.bot.stop();
+    console.log('✅ Bot stopped');
+  }
+
+  /**
+   * Send a message to a specific user
+   * @param {number} userId - Telegram user ID
+   * @param {string} text - Message text
+   * @param {Object} options - Additional options
+   */
+  async sendMessage(userId, text, options = {}) {
+    try {
+      await this.bot.telegram.sendMessage(userId, text, {
+        parse_mode: 'Markdown',
+        ...options,
+      });
+    } catch (error) {
+      console.error(`Error sending message to user ${userId}:`, error);
+    }
   }
 }
-
-export default NewsAggregatorBot;
