@@ -465,13 +465,14 @@ export class NewsAggregatorBot {
         return;
       }
       const articlesText = allArticles.slice(0, 10).map((a, i) => `${i + 1}. ${a.title}`).join('\n');
-      const briefing = await this.llm.invokeLLM({
-        messages: [
-          { role: 'system', content: 'تو تحلیلگر خبری متخصص هستی. اخبار را با تحلیل عمیق و زبان روان فارسی تشریح کن.' },
-          { role: 'user', content: `مشروح اخبار روز:\n${articlesText}` }
-        ]
-      });
-      const text = briefing.choices[0].message.content;
+      const text = await this.llm.callLLM([
+        { role: 'system', content: 'تو تحلیلگر خبری متخصص هستی. اخبار را با تحلیل عمیق و زبان روان فارسی تشریح کن.' },
+        { role: 'user', content: `مشروح اخبار روز:\n${articlesText}` }
+      ]);
+      if (!text) {
+        await ctx.reply('❌ متأسفانه نتوانستیم تحلیل را تهیه کنیم.');
+        return;
+      }
       if (text.length > 4000) {
         await ctx.reply(`📺 مشروح اخبار روز\n\n${text.substring(0, 4000)}`);
         await ctx.reply(text.substring(4000));
