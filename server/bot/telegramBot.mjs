@@ -38,14 +38,6 @@ export class NewsAggregatorBot {
     // Callback queries for article actions
     this.bot.action(/^text_/, this.handleShowText.bind(this));
     this.bot.action(/^analysis_/, this.handleShowAnalysis.bind(this));
-    this.bot.action(/^favorite_/, this.handleFavorite.bind(this));
-
-    // Commands
-    this.bot.command('search', this.handleSearch.bind(this));
-    this.bot.command('briefing', this.handleBriefing.bind(this));
-    this.bot.command('share', this.handleShare.bind(this));
-    this.bot.command('categories', this.handleCategories.bind(this));
-    this.bot.command('help', this.handleHelp.bind(this));
 
     // Back buttons
     this.bot.action('back_to_sources', this.handleBackToSources.bind(this));
@@ -194,7 +186,6 @@ export class NewsAggregatorBot {
       buttons.push([
         Markup.button.callback(`📄 متن ${i + 1}`, `text_${userId}_${i}`),
         Markup.button.callback(`🔍 تحلیل ${i + 1}`, `analysis_${userId}_${i}`),
-        Markup.button.callback(`⭐ ${i + 1}`, `favorite_${userId}_${i}`),
       ]);
     }
 
@@ -447,105 +438,4 @@ export class NewsAggregatorBot {
       console.error(`Error sending message to user ${userId}:`, error);
     }
   }
-
-  /**
-   * Handle favorite button
-   */
-  async handleFavorite(ctx) {
-    await ctx.answerCbQuery('⭐ خبر به مورد علاقه‌های شما اضافه شد');
-    const data = ctx.match[0].replace('favorite_', '');
-    const [userId, articleIdx] = data.split('_');
-    const articles = this.cache.get(`articles_${userId}`);
-    if (articles && articles[articleIdx]) {
-      const favorites = this.cache.get(`favorites_${userId}`) || [];
-      favorites.push(articles[articleIdx]);
-      this.cache.set(`favorites_${userId}`, favorites);
-    }
-  }
-
-  /**
-   * Handle /search command
-   */
-  async handleSearch(ctx) {
-    const query = ctx.message.text.replace('/search', '').trim();
-    if (!query) {
-      await ctx.reply('لطفاً کلمه‌ای برای جستجو وارد کنید:\n\n/search کلمه_کلیدی');
-      return;
-    }
-    await ctx.reply(`🔍 در حال جستجو برای: "${query}"\n\n(ویژگی جستجو به‌زودی فعال می‌شود)`);
-  }
-
-  /**
-   * Handle /briefing command
-   */
-  async handleBriefing(ctx) {
-    await ctx.reply('📺 در حال تهیه مشروح اخبار روز...');
-    try {
-      const allArticles = [];
-      for (const [sourceKey, source] of Object.entries(NEWS_SOURCES)) {
-        const articles = await this.fetcher.fetchNews(source.url);
-        allArticles.push(...articles.slice(0, 3));
-      }
-
-      const briefingPrompt = `خلاصه‌ای جامع از این اخبار بنویس (تحلیل‌گر خبره):\n\n${allArticles.map(a => a.title).join('\n')}`;
-      const briefing = await this.llm.invokeLLM({
-        messages: [
-          { role: 'system', content: 'تو یک تحلیلگر خبری متخصص هستی. اخبار را با تحلیل عمیق و زبان روان فارسی تشریح کن.' },
-          { role: 'user', content: briefingPrompt }
-        ]
-      });
-
-      const briefingText = briefing.choices[0].message.content;
-      await ctx.reply(`📺 *مشروح اخبار روز*\n\n${briefingText.substring(0, 3500)}`);
-    } catch (error) {
-      await ctx.reply(`❌ خطا در تهیه مشروح: ${error.message}`);
-    }
-  }
-
-  /**
-   * Handle /share command
-   */
-  async handleShare(ctx) {
-    await ctx.reply('📤 ویژگی اشتراک‌گذاری به‌زودی فعال می‌شود');
-  }
-
-  /**
-   * Handle /categories command
-   */
-  async handleCategories(ctx) {
-    const categories = [
-      '🌍 سیاست بین‌الملل',
-      '🇮🇷 سیاست ایران',
-      '💰 اقتصاد',
-      '⚔️ نظامی',
-      '📱 فناوری',
-      '🏥 سلامت'
-    ];
-    await ctx.reply('📁 *دسته‌بندی اخبار*\n\n' + categories.join('\n'));
-  }
-
-  /**
-   * Handle /help command
-   */
-  async handleHelp(ctx) {
-    const helpText = `📚 *راهنمای بات اخبار*
-
-*دستورات اصلی:*
-/start - شروع و انتخاب منبع
-/search - جستجو در اخبار
-/briefing - مشروح اخبار روز
-/share - اشتراک‌گذاری اخبار
-/categories - دسته‌بندی اخبار
-/help - این راهنما
-
-*دکمه‌های inline:*
-📄 متن - نمایش متن کامل خبر
-🔍 تحلیل - تحلیل سیاسی دوگانه
-⭐ - ذخیره کردن خبر
-
-*منابع خبری:*
-${Object.values(NEWS_SOURCES).map(s => `• ${s.name}`).join('\n')}`;
-    await ctx.reply(helpText);
-  }
-
 }
