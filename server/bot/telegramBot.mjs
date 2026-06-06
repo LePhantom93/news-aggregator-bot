@@ -46,6 +46,7 @@ export class NewsAggregatorBot {
     // Callback queries for article actions
     this.bot.action(/^text_/, this.handleShowText.bind(this));
     this.bot.action(/^analysis_/, this.handleShowAnalysis.bind(this));
+    this.bot.action(/^audio_/, this.handleAudio.bind(this));
     this.bot.action(/^favorite_/, this.handleToggleFavorite.bind(this));
     this.bot.action('view_favorites', this.handleViewFavorites.bind(this));
 
@@ -196,6 +197,9 @@ export class NewsAggregatorBot {
       buttons.push([
         Markup.button.callback(`📄 متن ${i + 1}`, `text_${userId}_${i}`),
         Markup.button.callback(`🔍 تحلیل ${i + 1}`, `analysis_${userId}_${i}`),
+      ]);
+      buttons.push([
+        Markup.button.callback(`🔊 صوت ${i + 1}`, `audio_${userId}_${i}`),
         Markup.button.callback(`⭐ ${i + 1}`, `favorite_${i}`),
       ]);
     }
@@ -325,6 +329,69 @@ export class NewsAggregatorBot {
     } catch (error) {
       console.error('Error generating analysis:', error);
       await ctx.editMessageText(`❌ خطا در تحلیل: ${error.message}`);
+    }
+  }
+
+  /**
+   * Handle audio summary
+   */
+  async handleAudio(ctx) {
+    await ctx.answerCbQuery('🔊 در حال تهیه خلاصه صوتی...');
+    
+    try {
+      const data = ctx.match[0].replace('audio_', '');
+      const [userId, articleIndex] = data.split('_');
+      
+      const articles = this.cache.get(`articles_${userId}`);
+      if (!articles || !articles[articleIndex]) {
+        await ctx.reply('❌ خبر یافت نشد.');
+        return;
+      }
+      
+      const article = articles[articleIndex];
+      let title = article.title;
+      let description = article.description || '';
+      
+      // Translate if needed
+      if (requiresTranslation(article.source)) {
+        const translatedTitle = await this.llm.translateToPersian(title);
+        if (translatedTitle) title = translatedTitle;
+        
+        if (description) {
+          const translatedDesc = await this.llm.translateToPersian(description.substring(0, 500));
+          if (translatedDesc) description = translatedDesc;
+        }
+      }
+      
+      // Create audio summary prompt
+      const summaryPrompt = `خلاصه این خبر را به صورت یک متن روان و قابل شنیدن بنویس (حدود 30 ثانیه):\n\nتیتر: ${title}\n\nمتن: ${description.substring(0, 300)}`;
+      
+      const summary = await this.llm.invokeLLM({
+        messages: [
+          { role: 'system', content: 'تو یک گوینده خبر حرفه‌ای هستی. خلاصه‌ها را به صورت روان و جذاب بخوان.' },
+          { role: 'user', content: summaryPrompt }
+        ]
+      });
+      
+      const audioText = summary.choices[0].message.content;
+      
+      // Send audio summary as text (ready for voice conversion)
+      let audioMessage = '🔊 *خلاصه صوتی*\n\n';
+      audioMessage += '═'.repeat(40) + '\n\n';
+      audioMessage += audioText + '\n\n';
+      audioMessage += '💡 این خلاصه برای تبدیل به صوت آماده است.';
+      
+      const keyboard = Markup.inlineKeyboard([
+        [Markup.button.callback('🔙 بازگشت', 'back_to_articles')],
+      ]);
+      
+      await ctx.reply(audioMessage, {
+        parse_mode: 'Markdown',
+        ...keyboard,
+      });
+    } catch (error) {
+      console.error('Error generating audio:', error);
+      await ctx.reply(`❌ خطا در تهیه خلاصه صوتی: ${error.message}`);
     }
   }
 
