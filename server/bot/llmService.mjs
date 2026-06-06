@@ -167,4 +167,29 @@ Keep the analysis balanced but clearly from a Marxist perspective. Write in Pers
 
     return this.callLLM(messages, 0.3);
   }
+
+  /**
+   * Translate Persian text to English
+   * @param {string} text - Text to translate
+   * @returns {Promise<string|null>} Translated text in English or null if error
+   */
+  async translateToEnglish(text) {
+    if (!text || text.trim().length === 0) {
+      return null;
+    }
+
+    const messages = [
+      {
+        role: 'system',
+        content:
+          'You are a professional translator. Translate the given text to English. Maintain the original meaning and tone. Provide only the translation without any additional commentary.',
+      },
+      {
+        role: 'user',
+        content: `Translate this Persian text to English:\n\n${text}`,
+      },
+    ];
+
+    return this.callLLM(messages, 0.3);
+  }
 }

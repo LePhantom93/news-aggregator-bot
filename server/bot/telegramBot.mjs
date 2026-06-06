@@ -6,6 +6,14 @@
 import { Telegraf, Markup } from 'telegraf';
 import NodeCache from 'node-cache';
 import axios from 'axios';
+import gTTS from 'node-gtts';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+let gtts = null; // Initialize in constructor
 import { NEWS_SOURCES, getAllSourceKeys, requiresTranslation } from './newsSources.mjs';
 import { NewsFetcher } from './newsFetcher.mjs';
 import { LLMService } from './llmService.mjs';
@@ -19,6 +27,7 @@ export class NewsAggregatorBot {
     this.bot = new Telegraf(botToken);
     this.fetcher = new NewsFetcher();
     this.llm = new LLMService();
+    this.gtts = new gTTS('en'); // Initialize Google TTS
 
     // Cache for storing articles and user selections
     this.cache = new NodeCache({ stdTTL: 3600 }); // 1 hour TTL
@@ -482,16 +491,10 @@ export class NewsAggregatorBot {
       this.briefingCache[briefingId] = text;
 
       if (text.length > 4000) {
-        const keyboard = Markup.inlineKeyboard([
-          [Markup.button.callback('🔊 شنیدن صوتی', `audio_briefing_${briefingId}`)]
-        ]);
-        await ctx.reply(`📺 مشروح اخبار روز\n\n${text.substring(0, 4000)}`, keyboard);
+        await ctx.reply(`📺 مشروح اخبار روز\n\n${text.substring(0, 4000)}`);
         await ctx.reply(text.substring(4000));
       } else {
-        const keyboard = Markup.inlineKeyboard([
-          [Markup.button.callback('🔊 شنیدن صوتی', `audio_briefing_${briefingId}`)]
-        ]);
-        await ctx.reply(`📺 مشروح اخبار روز\n\n${text}`, keyboard);
+        await ctx.reply(`📺 مشروح اخبار روز\n\n${text}`);
       }
     } catch (error) {
       await ctx.reply(`خطا: ${error.message}`);
@@ -516,7 +519,10 @@ export class NewsAggregatorBot {
           caption: '🔊 مشروح اخبار روز (صوتی)'
         });
       } else {
-        await ctx.reply('❌ متأسفانه نتوانستیم فایل صوتی را تهیه کنیم.');
+        const fallbackText = `🔊 *خلاصه صوتی (متن)*
+
+${text.substring(0, 4000)}`;
+        await ctx.reply(fallbackText, { parse_mode: 'Markdown' });
       }
     } catch (error) {
       console.error('Audio briefing error:', error);
@@ -526,24 +532,36 @@ export class NewsAggregatorBot {
 
   async generateSpeech(text) {
     try {
-      const response = await axios.post(
-        `${process.env.BUILT_IN_FORGE_API_URL}/v1/audio/speech`,
-        {
-          model: 'tts-1',
-          input: text.substring(0, 4000),
-          voice: 'nova'
-        },
-        {
-          headers: {
-            Authorization: `Bearer ${process.env.BUILT_IN_FORGE_API_KEY}`,
-            'Content-Type': 'application/json'
-          },
-          timeout: 30000,
-          responseType: 'arraybuffer'
-        }
-      );
+      // First translate Persian text to English
+      const textToSpeak = text.substring(0, 4000);
+      console.log('📝 Translating Persian text to English for TTS...');
+      
+      const englishText = await this.llm.translateToEnglish(textToSpeak);
+      
+      if (!englishText) {
+        console.error('Translation failed');
+        return null;
+      }
+      
+      console.log('🔊 Generating audio from English text...');
+      const tempFile = `/tmp/audio_${Date.now()}.mp3`;
+      
+      // Generate audio file
+      await new Promise((resolve, reject) => {
+        this.gtts.save(tempFile, englishText, (err) => {
+          if (err) reject(err);
+          else resolve();
+        });
+      });
 
-      return Buffer.from(response.data);
+      // Read the audio file
+      const audioBuffer = fs.readFileSync(tempFile);
+      
+      // Clean up temp file
+      fs.unlinkSync(tempFile);
+      
+      console.log('✅ Audio file generated successfully');
+      return audioBuffer;
     } catch (error) {
       console.error('TTS error:', error.message);
       return null;
