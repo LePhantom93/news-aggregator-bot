@@ -42,6 +42,7 @@ export class NewsAggregatorBot {
     this.bot.action(/^text_/, this.handleShowText.bind(this));
     this.bot.action(/^analysis_/, this.handleShowAnalysis.bind(this));
     this.bot.action('briefing_button', this.handleBriefing.bind(this));
+    this.bot.action(/^audio_briefing_/, this.handleAudioBriefing.bind(this));
 
     // Back buttons
     this.bot.action('back_to_sources', this.handleBackToSources.bind(this));
@@ -473,14 +474,76 @@ export class NewsAggregatorBot {
         await ctx.reply('❌ متأسفانه نتوانستیم تحلیل را تهیه کنیم.');
         return;
       }
+      const briefingId = `briefing_${Date.now()}`;
+      this.briefingCache = this.briefingCache || {};
+      this.briefingCache[briefingId] = text;
+
       if (text.length > 4000) {
-        await ctx.reply(`📺 مشروح اخبار روز\n\n${text.substring(0, 4000)}`);
+        const keyboard = Markup.inlineKeyboard([
+          [Markup.button.callback('🔊 شنیدن صوتی', `audio_briefing_${briefingId}`)]
+        ]);
+        await ctx.reply(`📺 مشروح اخبار روز\n\n${text.substring(0, 4000)}`, keyboard);
         await ctx.reply(text.substring(4000));
       } else {
-        await ctx.reply(`📺 مشروح اخبار روز\n\n${text}`);
+        const keyboard = Markup.inlineKeyboard([
+          [Markup.button.callback('🔊 شنیدن صوتی', `audio_briefing_${briefingId}`)]
+        ]);
+        await ctx.reply(`📺 مشروح اخبار روز\n\n${text}`, keyboard);
       }
     } catch (error) {
       await ctx.reply(`خطا: ${error.message}`);
+    }
+  }
+
+  async handleAudioBriefing(ctx) {
+    try {
+      const briefingId = ctx.match.input.replace('audio_briefing_', '');
+      const text = this.briefingCache?.[briefingId];
+
+      if (!text) {
+        await ctx.reply('❌ متأسفانه نتوانستیم فایل صوتی را تهیه کنیم.');
+        return;
+      }
+
+      await ctx.reply('⏳ در حال تهیه فایل صوتی...');
+      const audioBuffer = await this.generateSpeech(text);
+
+      if (audioBuffer) {
+        await ctx.replyWithAudio({ source: audioBuffer }, {
+          caption: '🔊 مشروح اخبار روز (صوتی)'
+        });
+      } else {
+        await ctx.reply('❌ متأسفانه نتوانستیم فایل صوتی را تهیه کنیم.');
+      }
+    } catch (error) {
+      console.error('Audio briefing error:', error);
+      await ctx.reply(`❌ خطا: ${error.message}`);
+    }
+  }
+
+  async generateSpeech(text) {
+    try {
+      const response = await axios.post(
+        `${process.env.BUILT_IN_FORGE_API_URL}/v1/audio/speech`,
+        {
+          model: 'tts-1',
+          input: text.substring(0, 4000),
+          voice: 'nova'
+        },
+        {
+          headers: {
+            Authorization: `Bearer ${process.env.BUILT_IN_FORGE_API_KEY}`,
+            'Content-Type': 'application/json'
+          },
+          timeout: 30000,
+          responseType: 'arraybuffer'
+        }
+      );
+
+      return Buffer.from(response.data);
+    } catch (error) {
+      console.error('TTS error:', error.message);
+      return null;
     }
   }
 }
