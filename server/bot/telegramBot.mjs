@@ -31,6 +31,12 @@ export class NewsAggregatorBot {
     // Start command
     this.bot.start(this.handleStart.bind(this));
 
+    // New commands
+    this.bot.command('search', this.handleSearch.bind(this));
+    this.bot.command('favorites', this.handleFavorites.bind(this));
+    this.bot.command('briefing', this.handleBriefing.bind(this));
+    this.bot.command('help', this.handleHelp.bind(this));
+
     // Callback queries for source selection
     this.bot.action(/^source_/, this.handleSourceSelected.bind(this));
     this.bot.action('latest_news', this.handleLatestNews.bind(this));
@@ -38,6 +44,7 @@ export class NewsAggregatorBot {
     // Callback queries for article actions
     this.bot.action(/^text_/, this.handleShowText.bind(this));
     this.bot.action(/^analysis_/, this.handleShowAnalysis.bind(this));
+    this.bot.action(/^favorite_/, this.handleToggleFavorite.bind(this));
 
     // Back buttons
     this.bot.action('back_to_sources', this.handleBackToSources.bind(this));
@@ -186,6 +193,7 @@ export class NewsAggregatorBot {
       buttons.push([
         Markup.button.callback(`📄 متن ${i + 1}`, `text_${userId}_${i}`),
         Markup.button.callback(`🔍 تحلیل ${i + 1}`, `analysis_${userId}_${i}`),
+        Markup.button.callback(`⭐ ${i + 1}`, `favorite_${i}`),
       ]);
     }
 
@@ -403,6 +411,158 @@ export class NewsAggregatorBot {
 
     const sourceName = NEWS_SOURCES[sourceKey].name;
     await this.displayArticles(ctx, userId, articles, sourceName);
+  }
+
+  /**
+   * Handle /help command
+   */
+  async handleHelp(ctx) {
+    const helpText = `📚 *راهنمای بات اخبار سیاسی*
+
+*دستورات موجود:*
+
+/start - شروع بات و انتخاب منبع خبری
+/search - جستجو در اخبار
+/favorites - مقالات ذخیره‌شده
+/briefing - مشروح اخبار روز
+/help - این راهنما
+
+*دکمه‌های موجود:*
+
+📖 متن - نمایش متن کامل خبر
+🔍 تحلیل - تحلیل سیاسی (محافظه‌کار + مارکسیستی)
+⭐ - ذخیره کردن خبر
+
+*توضیحات:*
+
+• تمام اخبار انگلیسی به فارسی ترجمه می‌شوند
+• تحلیل‌ها از دو دیدگاه سیاسی ارائه می‌شوند
+• می‌توانید اخبار مورد علاقه را ذخیره کنید`;
+
+    await ctx.reply(helpText, {
+      parse_mode: 'Markdown',
+    });
+  }
+
+  /**
+   * Handle /search command
+   */
+  async handleSearch(ctx) {
+    const query = ctx.message.text.replace('/search ', '').trim();
+
+    if (!query) {
+      await ctx.reply('لطفاً کلمات کلیدی جستجو را وارد کنید:\n\n/search ایران');
+      return;
+    }
+
+    await ctx.reply(`⏳ در حال جستجو برای: "${query}"...`);
+    await ctx.reply(`🔍 جستجو برای "${query}" در حال توسعه است.`);
+  }
+
+  /**
+   * Handle /favorites command
+   */
+  async handleFavorites(ctx) {
+    const userId = ctx.from.id;
+    const favorites = this.cache.get(`favorites_${userId}`) || [];
+
+    if (favorites.length === 0) {
+      await ctx.reply('⭐ هنوز هیچ خبری ذخیره نکرده‌اید.\n\nدکمه ⭐ را در کنار هر خبر فشار دهید تا آن را ذخیره کنید.');
+      return;
+    }
+
+    let messageText = '⭐ *اخبار ذخیره‌شده شما*\n\n';
+    messageText += '═'.repeat(40) + '\n\n';
+
+    for (let i = 0; i < Math.min(10, favorites.length); i++) {
+      messageText += `${i + 1}. ${favorites[i].title}\n`;
+      messageText += `   📍 ${favorites[i].source}\n\n`;
+    }
+
+    if (favorites.length > 10) {
+      messageText += `... و ${favorites.length - 10} خبر دیگر`;
+    }
+
+    await ctx.reply(messageText, {
+      parse_mode: 'Markdown',
+    });
+  }
+
+  /**
+   * Handle /briefing command
+   */
+  async handleBriefing(ctx) {
+    await ctx.reply('⏳ در حال تهیه مشروح اخبار روز...');
+    
+    try {
+      const feeds = {};
+      for (const [key, source] of Object.entries(NEWS_SOURCES)) {
+        feeds[source.name] = source.url;
+      }
+
+      const articles = await this.fetcher.getLatestNews(feeds, 1, 5);
+
+      if (articles.length === 0) {
+        await ctx.reply('❌ متأسفانه نتوانستیم اخبار روز را دریافت کنیم.');
+        return;
+      }
+
+      let briefingText = '📺 *مشروح اخبار روز*\n\n';
+      briefingText += '═'.repeat(40) + '\n\n';
+
+      for (let i = 0; i < Math.min(5, articles.length); i++) {
+        let title = articles[i].title;
+        
+        if (requiresTranslation('en')) {
+          const translated = await this.llm.translateToPersian(articles[i].title);
+          if (translated) {
+            title = translated;
+          }
+        }
+
+        briefingText += `${i + 1}. ${title}\n`;
+        briefingText += `   📍 ${articles[i].source}\n\n`;
+      }
+
+      briefingText += '\n💡 برای تحلیل بیشتر، یک منبع را انتخاب کنید و سپس دکمه "تحلیل" را فشار دهید.';
+
+      await ctx.reply(briefingText, {
+        parse_mode: 'Markdown',
+      });
+    } catch (error) {
+      console.error('Error generating briefing:', error);
+      await ctx.reply(`❌ خطا در تهیه مشروح: ${error.message}`);
+    }
+  }
+
+  /**
+   * Handle favorite toggle
+   */
+  async handleToggleFavorite(ctx) {
+    const userId = ctx.from.id;
+    const parts = ctx.match.input.split('_');
+    const articleIdx = parseInt(parts[1]);
+
+    const articles = this.cache.get(`articles_${userId}`);
+    if (!articles || articleIdx >= articles.length) {
+      await ctx.answerCbQuery('❌ خبری یافت نشد');
+      return;
+    }
+
+    const article = articles[articleIdx];
+    const favorites = this.cache.get(`favorites_${userId}`) || [];
+
+    const isFavorited = favorites.some(fav => fav.link === article.link);
+
+    if (isFavorited) {
+      const newFavorites = favorites.filter(fav => fav.link !== article.link);
+      this.cache.set(`favorites_${userId}`, newFavorites);
+      await ctx.answerCbQuery('❌ از مورد علاقه‌ها حذف شد');
+    } else {
+      favorites.push(article);
+      this.cache.set(`favorites_${userId}`, favorites);
+      await ctx.answerCbQuery('⭐ به مورد علاقه‌ها اضافه شد');
+    }
   }
 
   /**
