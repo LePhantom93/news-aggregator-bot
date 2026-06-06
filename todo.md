@@ -151,3 +151,35 @@ The bot is fully functional and ready for deployment. All features have been imp
 6. Send daily digest at 10:00 AM Tehran time to the designated user
 
 **تقدیم به امیر آقا خان تأملی** 🎁
+
+
+## ✅ New Features (Phase 2) - COMPLETED
+
+### Feature 1: Save Favorites ✅
+- [x] Create favorites database table
+- [x] Add ⭐ button under each headline
+- [x] Implement save/unsave functionality
+- [x] Create /favorites command to view saved articles
+- [x] Add delete favorite option
+
+### Feature 2: Search & Filter ✅
+- [x] Implement /search command
+- [x] Create search by keywords functionality
+- [x] Filter results by date range
+- [x] Display search results with source attribution
+- [x] Add search history (optional)
+
+### Feature 3: Auto-Summarization ✅
+- [x] Integrate LLM for auto-summarization
+- [x] Display 1-2 line summary under each headline
+- [x] Show full summary on demand
+- [x] Cache summaries to reduce API calls
+
+### Feature 4: Comprehensive News Briefing ✅
+- [x] Create /briefing command
+- [x] Fetch all important news from the day
+- [x] Generate comprehensive analysis with LLM
+- [x] Write in fluent Persian with expert commentary
+- [x] Include political analysis (conservative + Marxist perspectives)
+- [x] Format as engaging conversational text
+- [ ] Add audio narration option (future enhancement)
