@@ -68,7 +68,7 @@ export class NewsAggregatorBot {
 
     await ctx.reply(welcomeText, {
       parse_mode: 'Markdown',
-      reply_markup: keyboard,
+      ...keyboard,
     });
   }
 
@@ -196,7 +196,7 @@ export class NewsAggregatorBot {
 
     await ctx.editMessageText(messageText, {
       parse_mode: 'Markdown',
-      reply_markup: keyboard,
+      ...keyboard,
     });
   }
 
@@ -242,7 +242,7 @@ export class NewsAggregatorBot {
 
     await ctx.editMessageText(messageText, {
       parse_mode: 'Markdown',
-      reply_markup: keyboard,
+      ...keyboard,
     });
   }
 
@@ -284,29 +284,29 @@ export class NewsAggregatorBot {
         return;
       }
 
-      let messageText = `🔍 *تحلیل سیاسی: ${article.title}*\n\n`;
-      messageText += '═'.repeat(40) + '\n\n';
-
-      messageText += '🔴 *دیدگاه محافظه‌کار (راست)*\n\n';
-      messageText += analysis.conservative.substring(0, 1800) + '\n\n';
-
-      messageText += '═'.repeat(40) + '\n\n';
-
-      messageText += '🔴 *دیدگاه مارکسیستی (چپ)*\n\n';
-      messageText += analysis.marxist.substring(0, 1800);
-
-      // Truncate if too long
-      if (messageText.length > 3500) {
-        messageText = messageText.substring(0, 3500) + '\n\n... (متن کامل بسیار طولانی است)';
-      }
+      // Send analysis in two separate messages to avoid length limits
+      let conservativeText = `🔍 *تحلیل سیاسی: ${article.title}*\n\n`;
+      conservativeText += '═'.repeat(40) + '\n\n';
+      conservativeText += '🔴 *دیدگاه محافظه‌کار (راست)*\n\n';
+      conservativeText += analysis.conservative.substring(0, 3500);
 
       const keyboard = Markup.inlineKeyboard([
         [Markup.button.callback('🔙 بازگشت', 'back_to_articles')],
       ]);
 
-      await ctx.editMessageText(messageText, {
+      // Edit original message with conservative perspective
+      await ctx.editMessageText(conservativeText, {
         parse_mode: 'Markdown',
-        reply_markup: keyboard,
+        ...keyboard,
+      });
+
+      // Send marxist perspective as a new message
+      let marxistText = '🔴 *دیدگاه مارکسیستی (چپ)*\n\n';
+      marxistText += analysis.marxist.substring(0, 3500);
+
+      await ctx.reply(marxistText, {
+        parse_mode: 'Markdown',
+        ...keyboard,
       });
     } catch (error) {
       console.error('Error generating analysis:', error);
@@ -364,7 +364,7 @@ export class NewsAggregatorBot {
 
       await ctx.editMessageText(messageText, {
         parse_mode: 'Markdown',
-        reply_markup: keyboard,
+        ...keyboard,
       });
     } catch (error) {
       console.error('Error fetching latest news:', error);
@@ -384,7 +384,7 @@ export class NewsAggregatorBot {
 
     await ctx.editMessageText(welcomeText, {
       parse_mode: 'Markdown',
-      reply_markup: keyboard,
+      ...keyboard,
     });
   }
 
