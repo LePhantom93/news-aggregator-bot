@@ -432,8 +432,16 @@ export class NewsAggregatorBot {
   async start() {
     this.setupHandlers();
     await this.setMyCommands();
-    await this.bot.launch();
-    console.log('✅ Bot started successfully');
+    // Use polling instead of webhook
+    await this.bot.launch({
+      polling: {
+        interval: 300,
+        limit: 100,
+        timeout: 20,
+        allowedUpdates: ['message', 'callback_query']
+      }
+    });
+    console.log('✅ Bot started successfully with polling');
   }
 
   /**
